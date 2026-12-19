@@ -1,4 +1,5 @@
 import { noticeAnalysisSchema, trailGenerationSchema, type NoticeAnalysis, type TrailGeneration } from "@/lib/ai/schemas/notice";
+import { validateNoticeAnalysis as validateNotice } from "@/lib/ai/services/validate-notice-analysis";
 
 export function parseJsonObject(text: string): unknown {
   const trimmed = text.trim();
@@ -11,9 +12,11 @@ export function parseJsonObject(text: string): unknown {
 }
 
 export function validateNoticeAnalysis(payload: unknown): NoticeAnalysis {
-  return noticeAnalysisSchema.parse(payload);
+  return validateNotice(payload);
 }
 
 export function validateTrailGeneration(payload: unknown): TrailGeneration {
   return trailGenerationSchema.parse(payload);
 }
+
+export { noticeAnalysisSchema };

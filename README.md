@@ -8,7 +8,7 @@ A interface está em português do Brasil. O fluxo principal é: enviar o PDF, a
 
 - Autenticação simples para proteger os dados
 - Upload de PDF com validação do tipo real, limite de tamanho, hash e armazenamento privado
-- Processamento persistido por etapas, com nova tentativa e cancelamento
+- Processamento persistido por etapas, retomável após sair da página ou reiniciar o processo, com nova tentativa e cancelamento
 - Extração estruturada com Google Gemini, validada por Zod
 - Decisão de participação: quero participar, decidir depois ou arquivar
 - Controle de inscrição separado do interesse
@@ -73,7 +73,7 @@ Sem a chave, o restante da aplicação continua funcionando. A análise de um PD
 
 O padrão local grava os PDFs em `.data/uploads` e só entrega o arquivo para o usuário autenticado.
 
-Para produção, configure `STORAGE_DRIVER=s3` ou `STORAGE_DRIVER=vercel-blob` e as credenciais correspondentes. Enquanto o driver remoto não estiver implementado por completo, mantenha `local` em ambiente de desenvolvimento.
+Se `STORAGE_DRIVER=s3` e as credenciais `S3_BUCKET`, `S3_REGION`, `S3_ACCESS_KEY_ID` e `S3_SECRET_ACCESS_KEY` estiverem presentes, o PDF é gravado e lido no bucket privado. Se `STORAGE_DRIVER=vercel-blob` e `BLOB_READ_WRITE_TOKEN` estiver presente, o arquivo usa blob privado. Sem essas credenciais, o sistema volta ao armazenamento local e informa isso em Configurações. O armazenamento remoto não foi testado ao vivo neste ambiente.
 
 ## Scripts
 
@@ -102,8 +102,8 @@ Veja `.env.example`. Nenhuma chave privada deve ir para o frontend.
 
 ## Limitações atuais
 
-- Sem credenciais do Gemini, a extração real do edital não ocorre.
+- Sem credenciais do Gemini, a extração real do edital não ocorre e a trilha local fica identificada como gerada sem Gemini.
 - Sem Neon, a verificação usa PostgreSQL local.
-- Armazenamento S3 e Vercel Blob estão previstos na configuração, mas o driver operacional atual é o local.
+- S3 e Vercel Blob só entram em uso quando as credenciais correspondentes estão presentes. Sem elas, o armazenamento local permanece como fallback de desenvolvimento.
 - E-mail, push e WhatsApp ainda não enviam mensagens; apenas a arquitetura e as preferências foram preparadas.
 - O modo demonstração é desativado automaticamente quando `NODE_ENV=production`. Para ver o banner de demonstração no ambiente local, use `npm run dev`. O comando `npm start` sobe o build de produção e oculta esse modo.

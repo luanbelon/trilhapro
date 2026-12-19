@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { formatBytes } from "@/lib/utils";
 import { STAGE_LABEL } from "@/lib/labels";
@@ -11,8 +11,18 @@ export function UploadForm({ maxMb, geminiConfigured }: { maxMb: number; geminiC
   const [file, setFile] = useState<File | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [jobId, setJobId] = useState<string | null>(null);
+  const [contestId, setContestId] = useState<string | null>(null);
   const [stage, setStage] = useState<string | null>(null);
+  const [status, setStatus] = useState<string | null>(null);
   const [duplicate, setDuplicate] = useState<{ contestId: string; message: string } | null>(null);
+  const activeRef = useRef(true);
+
+  useEffect(() => {
+    activeRef.current = true;
+    return () => {
+      activeRef.current = false;
+    };
+  }, []);
 
   async function send(reuse = false) {
     if (!file) return;
@@ -43,26 +53,39 @@ export function UploadForm({ maxMb, geminiConfigured }: { maxMb: number; geminiC
     }
     if (payload.jobId && payload.contestId) {
       setJobId(payload.jobId);
+      setContestId(payload.contestId);
+      setStatus("QUEUED");
       poll(payload.jobId, payload.contestId);
     }
   }
 
-  async function poll(id: string, contestId: string) {
+  async function poll(id: string, nextContestId: string) {
     const timer = setInterval(async () => {
+      if (!activeRef.current) {
+        clearInterval(timer);
+        return;
+      }
+      await fetch("/api/jobs/pump", { method: "POST" });
       const response = await fetch(`/api/jobs/${id}`);
       const job = (await response.json()) as { status: string; stage: string; errorMessage?: string };
+      if (!activeRef.current) {
+        clearInterval(timer);
+        return;
+      }
+      setStatus(job.status);
       setStage(STAGE_LABEL[job.stage] || job.stage);
       if (job.status === "COMPLETED") {
         clearInterval(timer);
-        router.push(`/concursos/${contestId}`);
+        router.push(`/concursos/${nextContestId}`);
       }
       if (job.status === "FAILED" || job.status === "CANCELLED") {
         clearInterval(timer);
         setError(job.errorMessage || "A análise não foi concluída.");
-        router.push(`/concursos/${contestId}`);
       }
     }, 1200);
   }
+
+  const running = status === "QUEUED" || status === "RUNNING";
 
   return (
     <div className="card p-6">
@@ -109,12 +132,37 @@ export function UploadForm({ maxMb, geminiConfigured }: { maxMb: number; geminiC
           </div>
         </div>
       )}
-      {stage && <p className="mt-4 text-sm">Etapa atual: {stage}</p>}
-      {error && <p className="mt-4 text-sm text-danger">{error}</p>}
+      {running && stage && <p className="mt-4 text-sm">Etapa atual: {stage}</p>}
+      {status === "FAILED" && <p className="mt-4 text-sm font-medium">Falhou</p>}
+      {status === "CANCELLED" && <p className="mt-4 text-sm font-medium">Cancelado</p>}
+      {error && <p className="mt-2 text-sm text-danger">{error}</p>}
+      {contestId && !running && (
+        <Button className="mt-3" variant="outline" onClick={() => router.push(`/concursos/${contestId}`)}>
+          Abrir concurso
+        </Button>
+      )}
       <div className="mt-4 flex gap-2">
-        <Button disabled={!file || Boolean(jobId)} onClick={() => send(false)}>
+        <Button disabled={!file || running} onClick={() => send(false)}>
           Enviar e analisar
         </Button>
+        {jobId && running && (
+          <Button
+            type="button"
+            variant="outline"
+            onClick={async () => {
+              const response = await fetch(`/api/jobs/${jobId}/cancel`, { method: "POST" });
+              const payload = (await response.json()) as { error?: string };
+              if (!response.ok) {
+                setError(payload.error || "Não foi possível cancelar.");
+                return;
+              }
+              setStatus("CANCELLED");
+              setError("Processamento cancelado.");
+            }}
+          >
+            Cancelar processamento
+          </Button>
+        )}
       </div>
     </div>
   );

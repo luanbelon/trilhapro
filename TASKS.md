@@ -11,7 +11,7 @@
 - [x] Upload de PDF e armazenamento privado
 - [x] Hash e detecção de duplicidade
 - [x] Processamento assíncrono persistido
-- [x] Extração estruturada com Gemini
+- [ ] Extração estruturada com Gemini
 - [x] Página da análise do concurso
 
 ## Etapa 3 — Concursos e alertas
@@ -23,7 +23,7 @@
 
 ## Etapa 4 — Trilhas
 - [x] Disponibilidade e viabilidade
-- [x] Geração da trilha
+- [ ] Geração da trilha
 - [x] Disciplinas, módulos e tópicos
 - [x] Edital verticalizado e cobertura
 
@@ -38,3 +38,7 @@
 - [x] Responsividade e PWA
 - [x] Testes, lint, typecheck e build
 - [x] Documentação
+
+A extração com Gemini e a geração da trilha pelo Gemini permanecem desmarcadas porque `GEMINI_API_KEY` não está configurada neste ambiente. O código usa o Gemini quando a chave existe; sem a chave, a análise real não é simulada e a trilha local fica identificada como gerada sem Gemini.
+
+O armazenamento local foi verificado. Os drivers S3 e Vercel Blob estão implementados, mas não foram testados ao vivo porque as credenciais remotas não estão presentes.

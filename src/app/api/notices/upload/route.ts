@@ -5,7 +5,7 @@ import { getSession } from "@/lib/auth/session";
 import { noticeMaxBytes } from "@/lib/env";
 import { isPdfMagic, looksEncryptedPdf } from "@/lib/domain/pdf";
 import { savePrivatePdf, sha256 } from "@/lib/storage";
-import { processAnalysisJob } from "@/lib/services/analyze-notice";
+import { kickPendingJobs } from "@/lib/services/analyze-notice";
 
 export async function POST(request: Request) {
   const session = await getSession();
@@ -84,6 +84,6 @@ export async function POST(request: Request) {
     },
   });
 
-  void processAnalysisJob(job.id);
+  kickPendingJobs(1);
   return NextResponse.json({ contestId: contest.id, jobId: job.id });
 }

@@ -9,7 +9,7 @@ export async function GET(_: Request, context: { params: Promise<{ id: string }>
   const { id } = await context.params;
   const document = await prisma.noticeDocument.findFirst({ where: { id, userId: session.id } });
   if (!document) return NextResponse.json({ error: "Documento não encontrado." }, { status: 404 });
-  const bytes = await readPrivatePdf(document.storageKey);
+  const bytes = await readPrivatePdf(document.storageKey, document.storageDriver);
   return new NextResponse(new Uint8Array(bytes), {
     headers: {
       "Content-Type": "application/pdf",

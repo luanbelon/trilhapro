@@ -5,7 +5,7 @@ import { prisma } from "@/lib/db";
 import { requireSession } from "@/lib/auth/session";
 import { reviewDueDates, shouldScheduleReview, nextReviewOffset } from "@/lib/domain/reviews";
 import { accuracyPercent } from "@/lib/domain/progress";
-import { distributeSchedule } from "@/lib/domain/schedule";
+import { generateStudySchedule } from "@/lib/ai/services/generate-study-schedule";
 import type { ReviewRating, TopicStatus } from "@prisma/client";
 
 async function ownedTopic(topicId: string) {
@@ -224,7 +224,7 @@ export async function recalculateScheduleAction(trailId: string) {
   );
   const exam = trail.contest.dates.find((item) => item.kind === "OBJECTIVE_EXAM")?.date ?? null;
   const hours = Number(trail.contest.availability.hoursPerDay.toString());
-  const result = distributeSchedule(
+  const result = generateStudySchedule(
     topics,
     {
       weekdays: trail.contest.availability.weekdays,

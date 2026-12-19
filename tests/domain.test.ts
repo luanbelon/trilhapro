@@ -7,6 +7,9 @@ import { distributeSchedule, planViability } from "../src/lib/domain/schedule";
 import { nextReviewOffset, reviewDueDates, shouldScheduleReview } from "../src/lib/domain/reviews";
 import { validateNoticeAnalysis } from "../src/lib/ai/validate";
 import { isPdfMagic } from "../src/lib/domain/pdf";
+import { remapSourcePage } from "../src/lib/domain/pdf-split";
+import { consolidateAnalyses, emptyAnalysis } from "../src/lib/ai/consolidate";
+import { storageDriver } from "../src/lib/env";
 
 const today = new Date("2026-12-19T12:00:00.000Z");
 
@@ -127,5 +130,81 @@ describe("validação de IA e PDF", () => {
   it("reconhece assinatura real de PDF", () => {
     expect(isPdfMagic(new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d]))).toBe(true);
     expect(isPdfMagic(new Uint8Array([0x00, 0x01]))).toBe(false);
+  });
+
+  it("preserva o número da página original ao consolidar trechos", () => {
+    expect(remapSourcePage(2, 9, 16)).toBe(10);
+    expect(remapSourcePage(10, 9, 16)).toBe(10);
+  });
+
+  it("consolida análises parciais sem duplicar cargos nem conteúdo", () => {
+    const first = emptyAnalysis();
+    first.positions = [
+      {
+        name: "Analista",
+        code: "A1",
+        area: null,
+        specialty: null,
+        education: "Superior",
+        requiredTraining: null,
+        additionalRequirements: null,
+        requiredExperience: null,
+        professionalCouncil: null,
+        workHours: null,
+        initialPay: 5000,
+        maximumPay: null,
+        totalCompensation: null,
+        bonuses: null,
+        benefits: null,
+        immediateVacancies: 2,
+        reserveList: 4,
+        broadCompetitionVacancies: 2,
+        reservedVacancies: [],
+        assignmentLocation: null,
+        locations: [],
+        duties: null,
+        registrationFee: null,
+        source: { page: 3, item: null, annex: null },
+      },
+    ];
+    first.syllabus = [
+      {
+        roleName: "Analista",
+        knowledgeGroup: null,
+        subject: "Português",
+        topic: "Crase",
+        subtopic: null,
+        legislation: null,
+        bibliography: null,
+        originalWording: "Crase.",
+        source: { page: 10, item: null, annex: null },
+      },
+    ];
+    const second = emptyAnalysis();
+    second.positions = first.positions;
+    second.syllabus = first.syllabus;
+    const merged = consolidateAnalyses([first, second]);
+    expect(merged.positions).toHaveLength(1);
+    expect(merged.syllabus).toHaveLength(1);
+  });
+
+  it("usa armazenamento local quando o driver remoto não tem credenciais", () => {
+    const previous = {
+      STORAGE_DRIVER: process.env.STORAGE_DRIVER,
+      S3_BUCKET: process.env.S3_BUCKET,
+      S3_REGION: process.env.S3_REGION,
+      S3_ACCESS_KEY_ID: process.env.S3_ACCESS_KEY_ID,
+      S3_SECRET_ACCESS_KEY: process.env.S3_SECRET_ACCESS_KEY,
+    };
+    process.env.STORAGE_DRIVER = "s3";
+    delete process.env.S3_BUCKET;
+    delete process.env.S3_REGION;
+    delete process.env.S3_ACCESS_KEY_ID;
+    delete process.env.S3_SECRET_ACCESS_KEY;
+    expect(storageDriver()).toBe("local");
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
   });
 });

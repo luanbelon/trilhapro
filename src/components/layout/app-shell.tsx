@@ -26,6 +26,7 @@ import { NAV_ITEMS } from "@/components/layout/nav";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { logoutAction } from "@/lib/actions/auth";
+import { JobPump } from "@/components/jobs/job-pump";
 
 const ICONS = {
   "/dashboard": LayoutDashboard,
@@ -61,6 +62,7 @@ export function AppShell({
 
   return (
     <div className="min-h-screen bg-background text-foreground">
+      <JobPump />
       <aside
         className={cn(
           "fixed inset-y-0 left-0 z-40 hidden border-r border-border bg-surface md:flex md:flex-col",

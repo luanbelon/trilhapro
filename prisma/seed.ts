@@ -121,6 +121,26 @@ async function main() {
       { contestId: preparing.id, kind: "OBJECTIVE_EXAM", title: "Prova objetiva", date: addDays(today, 30), timeInformed: false },
     ],
   });
+  await prisma.attentionPoint.create({
+    data: {
+      contestId: preparing.id,
+      category: "requisito",
+      title: "Diploma de nível superior",
+      description: "Dado fictício de demonstração: confirme a formação exigida no edital real.",
+      severity: "warning",
+    },
+  });
+  await prisma.position.update({
+    where: { id: analyst.id },
+    data: {
+      requiredTraining: "Diploma de graduação",
+      additionalRequirements: "Requisito fictício de demonstração",
+    },
+  });
+  await prisma.positionLocation.create({
+    data: { positionId: analyst.id, city: "Brasília", state: "DF" },
+  });
+
   await prisma.examStage.create({
     data: {
       contestId: preparing.id,

@@ -1,32 +1,34 @@
-import Link from "next/link";
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/db";
 import { requireSession } from "@/lib/auth/session";
 import { daysUntil } from "@/lib/domain/dates";
-import { describeDeadline } from "@/lib/domain/dates";
 import { formatDate, formatMoney } from "@/lib/format";
 import { INTEREST_LABEL, PAYMENT_LABEL, REGISTRATION_LABEL } from "@/lib/labels";
 import { decimalToNumber } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { ParticipationActions } from "@/components/contests/participation-actions";
-import { correctFieldAction, retryAnalysisAction, updateRegistrationAction } from "@/lib/actions/contests";
+import { ContestTabs } from "@/components/contests/contest-tabs";
+import { JobProgress } from "@/components/contests/job-progress";
+import { CorrectionForm } from "@/components/contests/correction-form";
+import { retryAnalysisAction, updateRegistrationAction } from "@/lib/actions/contests";
+import { kickPendingJobs } from "@/lib/services/analyze-notice";
+
+function dateInput(value: Date | null | undefined): string {
+  return value ? value.toISOString().slice(0, 10) : "";
+}
 
 export default async function ContestDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const session = await requireSession();
   const { id } = await params;
+  kickPendingJobs(1);
   const contest = await prisma.contest.findFirst({
     where: { id, userId: session.id },
     include: {
       documents: true,
-      positions: { include: { locations: true, vacancies: true } },
-      dates: { orderBy: { date: "asc" } },
-      examStages: { include: { subjects: true } },
-      syllabusItems: true,
-      attentionPoints: true,
+      dates: true,
       registration: true,
       jobs: { orderBy: { createdAt: "desc" }, take: 1 },
       participation: { include: { position: true } },
-      trails: true,
     },
   });
   if (!contest) notFound();
@@ -42,9 +44,7 @@ export default async function ContestDetailPage({ params }: { params: Promise<{ 
         </p>
       )}
       {contest.analysisSource === "pending" && (
-        <p className="rounded-lg bg-warning/10 p-3 text-sm">
-          Ainda não existe uma análise validada para este documento.
-        </p>
+        <p className="rounded-lg bg-warning/10 p-3 text-sm">Ainda não existe uma análise validada para este documento.</p>
       )}
 
       <section className="card p-5">
@@ -103,18 +103,29 @@ export default async function ContestDetailPage({ params }: { params: Promise<{ 
         {contest.executiveSummary && <p className="mt-4 text-sm">{contest.executiveSummary}</p>}
       </section>
 
-      {(contest.processingStatus === "FAILED" || contest.processingStatus === "QUEUED" || contest.processingStatus === "PROCESSING") && (
-        <section className="card p-4">
-          <h3 className="font-semibold">Processamento</h3>
-          <p className="mt-1 text-sm text-muted">{job?.stageMessage || contest.processingStatus}</p>
-          {job?.errorMessage && <p className="mt-2 text-sm text-danger">{job.errorMessage}</p>}
-          {contest.processingStatus === "FAILED" && (
-            <form action={retryAnalysisAction.bind(null, contest.id)} className="mt-3">
-              <Button type="submit">Tentar novamente</Button>
-            </form>
-          )}
-        </section>
-      )}
+      {(contest.processingStatus === "FAILED" ||
+        contest.processingStatus === "QUEUED" ||
+        contest.processingStatus === "PROCESSING" ||
+        contest.processingStatus === "CANCELLED") &&
+        job && (
+          <section className="card p-4">
+            <h3 className="font-semibold">Processamento</h3>
+            <JobProgress
+              jobId={job.id}
+              initialStage={job.stage}
+              initialStatus={job.status}
+              initialMessage={job.errorMessage || job.stageMessage}
+            />
+            {job.errorMessage && job.status !== "FAILED" && job.status !== "CANCELLED" && (
+              <p className="mt-2 text-sm text-danger">{job.errorMessage}</p>
+            )}
+            {(job.status === "FAILED" || job.status === "CANCELLED") && (
+              <form action={retryAnalysisAction.bind(null, contest.id)} className="mt-3">
+                <Button type="submit">Tentar novamente</Button>
+              </form>
+            )}
+          </section>
+        )}
 
       {contest.processingStatus === "COMPLETED" && contest.interestStatus !== "NOT_INTERESTED" && (
         <section className="card p-4">
@@ -124,96 +135,7 @@ export default async function ContestDetailPage({ params }: { params: Promise<{ 
         </section>
       )}
 
-      <nav className="flex flex-wrap gap-2 text-sm">
-        <Link className="rounded-full border border-border px-3 py-1" href={`/concursos/${contest.id}`}>
-          Visão geral
-        </Link>
-        <Link className="rounded-full border border-border px-3 py-1" href={`/concursos/${contest.id}/cargos`}>
-          Cargos e salários
-        </Link>
-        <Link className="rounded-full border border-border px-3 py-1" href={`/concursos/${contest.id}/datas`}>
-          Datas importantes
-        </Link>
-        <Link className="rounded-full border border-border px-3 py-1" href={`/concursos/${contest.id}/edital`}>
-          Documento original
-        </Link>
-      </nav>
-
-      <section className="card p-4">
-        <h3 className="font-semibold">Cargos</h3>
-        <div className="mt-3 grid gap-3 md:grid-cols-2">
-          {contest.positions.map((position) => (
-            <article key={position.id} className="rounded-lg border border-border p-3">
-              <h4 className="font-medium">{position.name}</h4>
-              <p className="text-sm text-muted">
-                {position.education ?? "Escolaridade não informada"} · {formatMoney(decimalToNumber(position.initialPay))}
-              </p>
-              <p className="text-sm">
-                Vagas imediatas: {position.immediateVacancies ?? "não informado"} · Cadastro de reserva: {position.reserveList ?? "não informado"}
-              </p>
-            </article>
-          ))}
-          {contest.positions.length === 0 && <p className="text-sm text-muted">Nenhum cargo extraído ainda.</p>}
-        </div>
-      </section>
-
-      <section className="card p-4">
-        <h3 className="font-semibold">Datas importantes</h3>
-        <ul className="mt-3 space-y-2 text-sm">
-          {contest.dates.map((item) => (
-            <li key={item.id} className="flex justify-between gap-3 border-b border-border py-2">
-              <span>
-                {item.title}
-                {item.certainty === "EXPECTED" ? " · prevista" : ""}
-              </span>
-              <span className="text-muted">
-                {formatDate(item.date)} · {describeDeadline({
-                  date: item.date ?? new Date(),
-                  localTime: item.localTime,
-                  timeInformed: item.timeInformed,
-                  timezone: item.timezone,
-                  timezoneAssumed: item.timezoneAssumed,
-                })}
-              </span>
-            </li>
-          ))}
-        </ul>
-      </section>
-
-      <section className="card p-4">
-        <h3 className="font-semibold">Estrutura das provas</h3>
-        {contest.examStages.map((stage) => (
-          <div key={stage.id} className="mt-3">
-            <p className="font-medium">{stage.name}</p>
-            <p className="text-sm text-muted">
-              {stage.questionCount ?? "?"} questões · {stage.durationMinutes ?? "?"} min
-            </p>
-          </div>
-        ))}
-      </section>
-
-      <section className="card p-4">
-        <h3 className="font-semibold">Conteúdo programático</h3>
-        <ul className="mt-3 space-y-1 text-sm">
-          {contest.syllabusItems.map((item) => (
-            <li key={item.id}>
-              {item.hierarchyPath}: {item.originalWording}
-            </li>
-          ))}
-        </ul>
-      </section>
-
-      <section className="card p-4">
-        <h3 className="font-semibold">Pontos de atenção</h3>
-        <ul className="mt-3 space-y-2 text-sm">
-          {contest.attentionPoints.map((point) => (
-            <li key={point.id}>
-              <strong>{point.title}.</strong> {point.description}
-            </li>
-          ))}
-          {contest.attentionPoints.length === 0 && <li className="text-muted">Nenhum ponto de atenção registrado.</li>}
-        </ul>
-      </section>
+      <ContestTabs contestId={contest.id} />
 
       <section className="card p-4">
         <h3 className="font-semibold">Controle de inscrição</h3>
@@ -244,28 +166,57 @@ export default async function ContestDetailPage({ params }: { params: Promise<{ 
             <input name="registrationNumber" defaultValue={contest.registration?.registrationNumber ?? ""} className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2" />
           </label>
           <label className="text-sm">
+            Data da inscrição
+            <input name="registrationDate" type="date" defaultValue={dateInput(contest.registration?.registrationDate)} className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2" />
+          </label>
+          <label className="text-sm">
             Valor pago
             <input name="amountPaid" type="number" step="0.01" defaultValue={decimalToNumber(contest.registration?.amountPaid) ?? ""} className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2" />
+          </label>
+          <label className="text-sm">
+            Data do pagamento
+            <input name="paymentDate" type="date" defaultValue={dateInput(contest.registration?.paymentDate)} className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2" />
+          </label>
+          <label className="text-sm">
+            Área do candidato
+            <input name="candidateAreaUrl" defaultValue={contest.registration?.candidateAreaUrl ?? ""} className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2" />
+          </label>
+          <label className="text-sm">
+            Local de prova
+            <input name="examLocation" defaultValue={contest.registration?.examLocation ?? ""} className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2" />
+          </label>
+          <label className="text-sm">
+            Endereço
+            <input name="address" defaultValue={contest.registration?.address ?? ""} className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2" />
+          </label>
+          <label className="text-sm">
+            Sala
+            <input name="room" defaultValue={contest.registration?.room ?? ""} className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2" />
+          </label>
+          <label className="text-sm md:col-span-2">
+            Observações
+            <textarea name="notes" defaultValue={contest.registration?.notes ?? ""} className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2" />
           </label>
           <Button type="submit">Salvar inscrição</Button>
         </form>
       </section>
 
       <section className="card p-4">
-        <h3 className="font-semibold">Corrigir informação extraída</h3>
-        <form action={correctFieldAction.bind(null, contest.id)} className="mt-3 flex flex-wrap gap-2">
-          <select name="field" className="rounded-lg border border-border bg-background px-3 py-2 text-sm">
-            <option value="name">Nome</option>
-            <option value="agency">Órgão</option>
-            <option value="examBoard">Banca</option>
-            <option value="registrationLink">Link de inscrição</option>
-            <option value="executiveSummary">Resumo</option>
-          </select>
-          <input name="value" className="min-w-60 flex-1 rounded-lg border border-border bg-background px-3 py-2 text-sm" />
-          <Button type="submit" variant="outline">
-            Salvar correção
-          </Button>
-        </form>
+        <h3 className="font-semibold">Corrigir informação do concurso</h3>
+        <p className="text-sm text-muted">O valor original extraído fica registrado separadamente.</p>
+        <CorrectionForm
+          contestId={contest.id}
+          entity="CONTEST"
+          entityId={contest.id}
+          fields={[
+            { value: "name", label: "Nome" },
+            { value: "agency", label: "Órgão" },
+            { value: "examBoard", label: "Banca" },
+            { value: "registrationLink", label: "Link de inscrição" },
+            { value: "executiveSummary", label: "Resumo" },
+            { value: "officialSite", label: "Site oficial" },
+          ]}
+        />
       </section>
     </div>
   );

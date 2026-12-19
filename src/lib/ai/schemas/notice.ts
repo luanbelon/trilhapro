@@ -144,6 +144,29 @@ export const noticeAnalysisSchema = z.object({
 
 export type NoticeAnalysis = z.infer<typeof noticeAnalysisSchema>;
 
+export const generalStageSchema = z.object({
+  general: noticeAnalysisSchema.shape.general,
+  attentionPoints: noticeAnalysisSchema.shape.attentionPoints,
+  inconsistencies: noticeAnalysisSchema.shape.inconsistencies,
+  documentAssessment: noticeAnalysisSchema.shape.documentAssessment,
+});
+
+export const positionsStageSchema = z.object({
+  positions: noticeAnalysisSchema.shape.positions,
+});
+
+export const datesStageSchema = z.object({
+  dates: noticeAnalysisSchema.shape.dates,
+});
+
+export const examStageSchema = z.object({
+  examStages: noticeAnalysisSchema.shape.examStages,
+});
+
+export const syllabusStageSchema = z.object({
+  syllabus: noticeAnalysisSchema.shape.syllabus,
+});
+
 export const trailGenerationSchema = z.object({
   subjects: z.array(
     z.object({

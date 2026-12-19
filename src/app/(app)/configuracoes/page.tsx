@@ -2,7 +2,7 @@ import { prisma } from "@/lib/db";
 import { requireSession } from "@/lib/auth/session";
 import { saveSettingsAction } from "@/lib/actions/settings";
 import { Button } from "@/components/ui/button";
-import { hasGeminiKey, isDemoMode, storageDriver } from "@/lib/env";
+import { hasGeminiKey, isDemoMode, requestedStorageDriver, storageDriver } from "@/lib/env";
 import { decimalToNumber } from "@/lib/utils";
 
 export default async function SettingsPage() {
@@ -31,7 +31,12 @@ export default async function SettingsPage() {
         <ul className="mt-2 space-y-1 text-muted">
           <li>Modo demonstração: {isDemoMode() ? "ativo" : "desativado"}</li>
           <li>Gemini: {hasGeminiKey() ? "configurado" : "chave ausente"}</li>
-          <li>Armazenamento: {storageDriver()}</li>
+          <li>
+            Armazenamento em uso: {storageDriver()}
+            {requestedStorageDriver() !== storageDriver()
+              ? ` (pedido: ${requestedStorageDriver()}; credenciais ausentes, usando o fallback local)`
+              : ""}
+          </li>
           <li>Notificações por e-mail, push e WhatsApp estão preparadas na arquitetura e ainda não foram ligadas.</li>
         </ul>
       </section>

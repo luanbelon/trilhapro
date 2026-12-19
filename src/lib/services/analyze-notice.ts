@@ -1,39 +1,93 @@
 import { PDFDocument } from "pdf-lib";
+import type { AnalysisJobStage, Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
-import { hasGeminiKey } from "@/lib/env";
-import { getAiProvider } from "@/lib/ai/gemini";
-import { NOTICE_PROMPT_VERSION, NOTICE_SYSTEM_PROMPT } from "@/lib/ai/prompts/notice";
-import { parseJsonObject, validateNoticeAnalysis } from "@/lib/ai/validate";
-import { withBackoff } from "@/lib/ai/retry";
+import { hasGeminiKey, pdfChunkPages } from "@/lib/env";
+import { NOTICE_PROMPT_VERSION } from "@/lib/ai/prompts/notice";
+import { emptyAnalysis, consolidateAnalyses, mergeDates, mergeExamStages, mergeGeneral, mergePositions, mergeSyllabus } from "@/lib/ai/consolidate";
+import { analyzeNotice } from "@/lib/ai/services/extract-general";
+import { extractPositions } from "@/lib/ai/services/extract-positions";
+import { extractImportantDates } from "@/lib/ai/services/extract-dates";
+import { extractExamStructure } from "@/lib/ai/services/extract-exam-structure";
+import { extractSyllabus } from "@/lib/ai/services/extract-syllabus";
+import { validateNoticeAnalysis } from "@/lib/ai/services/validate-notice-analysis";
 import { persistNoticeAnalysis } from "@/lib/services/persist-analysis";
 import { readPrivatePdf } from "@/lib/storage";
-import type { AnalysisJobStage } from "@prisma/client";
+import { splitPdfPreservingPages, type PdfChunk } from "@/lib/domain/pdf-split";
+import type { NoticeAnalysis } from "@/lib/ai/schemas/notice";
 
-const STAGES: AnalysisJobStage[] = [
-  "PREPARING",
-  "GENERAL_INFO",
-  "POSITIONS",
-  "DATES",
-  "EXAM_STRUCTURE",
-  "SYLLABUS",
-  "VALIDATING",
-  "FINALIZING",
-];
+const STALE_MS = 15 * 60 * 1000;
+
+function staleBefore(): Date {
+  return new Date(Date.now() - STALE_MS);
+}
+
+async function heartbeat(jobId: string) {
+  await prisma.analysisJob.update({
+    where: { id: jobId },
+    data: { heartbeatAt: new Date() },
+  });
+}
 
 async function setStage(jobId: string, stage: AnalysisJobStage, message: string) {
   await prisma.analysisJob.update({
     where: { id: jobId },
-    data: { stage, stageMessage: message, status: "RUNNING" },
+    data: { stage, stageMessage: message, status: "RUNNING", heartbeatAt: new Date() },
   });
 }
 
+async function assertNotCancelled(jobId: string) {
+  const current = await prisma.analysisJob.findUnique({ where: { id: jobId } });
+  if (current?.cancelRequested) {
+    throw Object.assign(new Error("Processamento cancelado."), { code: "CANCELLED" });
+  }
+}
+
+async function savePartial(jobId: string, partial: NoticeAnalysis, completedStage?: string) {
+  const job = await prisma.analysisJob.findUnique({ where: { id: jobId } });
+  const completed = new Set(job?.completedStages ?? []);
+  if (completedStage) completed.add(completedStage);
+  await prisma.analysisJob.update({
+    where: { id: jobId },
+    data: {
+      partialJson: partial as unknown as Prisma.InputJsonValue,
+      completedStages: [...completed],
+      heartbeatAt: new Date(),
+    },
+  });
+}
+
+function readPartial(value: Prisma.JsonValue | null): NoticeAnalysis {
+  if (!value) return emptyAnalysis();
+  try {
+    return validateNoticeAnalysis(value);
+  } catch {
+    return { ...emptyAnalysis(), ...(value as Partial<NoticeAnalysis>) };
+  }
+}
+
 export async function processAnalysisJob(jobId: string): Promise<void> {
+  const claimed = await prisma.analysisJob.updateMany({
+    where: {
+      id: jobId,
+      OR: [
+        { status: "QUEUED" },
+        { status: "RUNNING", heartbeatAt: { lt: staleBefore() } },
+        { status: "RUNNING", heartbeatAt: null },
+      ],
+    },
+    data: { status: "RUNNING", heartbeatAt: new Date() },
+  });
+  if (claimed.count === 0) return;
+
   const job = await prisma.analysisJob.findUnique({
     where: { id: jobId },
     include: { contest: { include: { documents: true } } },
   });
   if (!job) return;
   if (job.status === "COMPLETED" || job.status === "CANCELLED") return;
+  if (!job.startedAt) {
+    await prisma.analysisJob.update({ where: { id: jobId }, data: { startedAt: new Date() } });
+  }
 
   const document = job.contest.documents[0];
   if (!document) {
@@ -49,22 +103,15 @@ export async function processAnalysisJob(jobId: string): Promise<void> {
     return;
   }
 
-  await prisma.analysisJob.update({
-    where: { id: jobId },
-    data: { status: "RUNNING", startedAt: job.startedAt ?? new Date(), stage: "PREPARING" },
-  });
   await prisma.contest.update({
     where: { id: job.contestId },
     data: { processingStatus: "PROCESSING" },
   });
 
   try {
-    if (job.cancelRequested) {
-      throw Object.assign(new Error("Processamento cancelado."), { code: "CANCELLED" });
-    }
-
+    await assertNotCancelled(jobId);
     await setStage(jobId, "PREPARING", "Preparando documento");
-    const bytes = await readPrivatePdf(document.storageKey);
+    const bytes = await readPrivatePdf(document.storageKey, document.storageDriver);
     let pageCount = document.pageCount;
     try {
       const pdf = await PDFDocument.load(bytes, { ignoreEncryption: true });
@@ -76,6 +123,10 @@ export async function processAnalysisJob(jobId: string): Promise<void> {
       });
     }
 
+    const chunks: PdfChunk[] = await splitPdfPreservingPages(bytes, pdfChunkPages());
+    let partial = readPartial(job.partialJson);
+    const done = new Set(job.completedStages);
+
     if (!hasGeminiKey()) {
       throw Object.assign(
         new Error(
@@ -85,45 +136,78 @@ export async function processAnalysisJob(jobId: string): Promise<void> {
       );
     }
 
-    const provider = getAiProvider();
-    const started = Date.now();
-    for (const stage of STAGES.slice(1, 6)) {
-      const current = await prisma.analysisJob.findUnique({ where: { id: jobId } });
-      if (current?.cancelRequested) {
-        throw Object.assign(new Error("Processamento cancelado."), { code: "CANCELLED" });
+    if (!done.has("GENERAL_INFO")) {
+      await setStage(jobId, "GENERAL_INFO", "Identificando informações gerais");
+      const parts = [];
+      for (const chunk of chunks) {
+        await assertNotCancelled(jobId);
+        await heartbeat(jobId);
+        parts.push(await analyzeNotice({ userId: job.userId, contestId: job.contestId, chunk }));
       }
-      await setStage(jobId, stage, stage);
+      const merged = consolidateAnalyses(
+        parts.map((part) => ({
+          ...emptyAnalysis(),
+          general: part.general,
+          attentionPoints: part.attentionPoints,
+          inconsistencies: part.inconsistencies,
+          documentAssessment: part.documentAssessment,
+        })),
+      );
+      partial = { ...partial, ...merged, general: mergeGeneral(partial.general, merged.general) };
+      await savePartial(jobId, partial, "GENERAL_INFO");
     }
 
-    const userPrompt = `Analise o edital em PDF anexo. O documento tem ${pageCount ?? "número desconhecido de"} páginas. Extraia o JSON completo do schema.`;
-    const response = await withBackoff(() =>
-      provider.generateJson({
-        system: NOTICE_SYSTEM_PROMPT,
-        user: userPrompt,
-        pdfBytes: bytes,
-        pdfMimeType: "application/pdf",
-      }),
-    );
+    if (!done.has("POSITIONS")) {
+      await setStage(jobId, "POSITIONS", "Identificando cargos e vagas");
+      for (const chunk of chunks) {
+        await assertNotCancelled(jobId);
+        await heartbeat(jobId);
+        const part = await extractPositions({ userId: job.userId, contestId: job.contestId, chunk });
+        partial = { ...partial, positions: mergePositions(partial.positions, part.positions) };
+        await savePartial(jobId, partial);
+      }
+      await savePartial(jobId, partial, "POSITIONS");
+    }
+
+    if (!done.has("DATES")) {
+      await setStage(jobId, "DATES", "Identificando datas importantes");
+      for (const chunk of chunks) {
+        await assertNotCancelled(jobId);
+        await heartbeat(jobId);
+        const part = await extractImportantDates({ userId: job.userId, contestId: job.contestId, chunk });
+        partial = { ...partial, dates: mergeDates(partial.dates, part.dates) };
+        await savePartial(jobId, partial);
+      }
+      await savePartial(jobId, partial, "DATES");
+    }
+
+    if (!done.has("EXAM_STRUCTURE")) {
+      await setStage(jobId, "EXAM_STRUCTURE", "Identificando estrutura das provas");
+      for (const chunk of chunks) {
+        await assertNotCancelled(jobId);
+        await heartbeat(jobId);
+        const part = await extractExamStructure({ userId: job.userId, contestId: job.contestId, chunk });
+        partial = { ...partial, examStages: mergeExamStages(partial.examStages, part.examStages) };
+        await savePartial(jobId, partial);
+      }
+      await savePartial(jobId, partial, "EXAM_STRUCTURE");
+    }
+
+    if (!done.has("SYLLABUS")) {
+      await setStage(jobId, "SYLLABUS", "Extraindo conteúdo programático");
+      for (const chunk of chunks) {
+        await assertNotCancelled(jobId);
+        await heartbeat(jobId);
+        const part = await extractSyllabus({ userId: job.userId, contestId: job.contestId, chunk });
+        partial = { ...partial, syllabus: mergeSyllabus(partial.syllabus, part.syllabus) };
+        await savePartial(jobId, partial);
+      }
+      await savePartial(jobId, partial, "SYLLABUS");
+    }
 
     await setStage(jobId, "VALIDATING", "Validando informações");
-    const parsed = parseJsonObject(response.text);
-    const analysis = validateNoticeAnalysis(parsed);
-
-    await prisma.aIUsageLog.create({
-      data: {
-        userId: job.userId,
-        contestId: job.contestId,
-        provider: provider.name,
-        model: response.model,
-        promptVersion: NOTICE_PROMPT_VERSION,
-        operation: "analyzeNotice",
-        status: "success",
-        durationMs: Date.now() - started,
-        inputTokens: response.inputTokens,
-        outputTokens: response.outputTokens,
-        resultJson: analysis,
-      },
-    });
+    const analysis = validateNoticeAnalysis(partial);
+    await savePartial(jobId, analysis, "VALIDATING");
 
     if (!analysis.documentAssessment.isPublicExamNotice) {
       await persistNoticeAnalysis({
@@ -133,7 +217,7 @@ export async function processAnalysisJob(jobId: string): Promise<void> {
         analysis,
         source: "gemini",
         promptVersion: NOTICE_PROMPT_VERSION,
-        model: response.model,
+        model: process.env.GEMINI_MODEL || "gemini-2.5-flash",
       });
       await prisma.analysisJob.update({
         where: { id: jobId },
@@ -155,8 +239,9 @@ export async function processAnalysisJob(jobId: string): Promise<void> {
       analysis,
       source: "gemini",
       promptVersion: NOTICE_PROMPT_VERSION,
-      model: response.model,
+      model: process.env.GEMINI_MODEL || "gemini-2.5-flash",
     });
+    await savePartial(jobId, analysis, "FINALIZING");
 
     await prisma.analysisJob.update({
       where: { id: jobId },
@@ -180,17 +265,65 @@ export async function processAnalysisJob(jobId: string): Promise<void> {
       where: { id: job.contestId },
       data: { processingStatus: cancelled ? "CANCELLED" : "FAILED" },
     });
-    await prisma.aIUsageLog.create({
-      data: {
-        userId: job.userId,
-        contestId: job.contestId,
-        provider: "gemini",
-        model: process.env.GEMINI_MODEL || "gemini-2.5-flash",
-        promptVersion: NOTICE_PROMPT_VERSION,
-        operation: "analyzeNotice",
-        status: "error",
-        errorMessage: message.slice(0, 500),
-      },
-    });
   }
+}
+
+export async function resumePendingJobs(limit = 3): Promise<number> {
+  const jobs = await prisma.analysisJob.findMany({
+    where: {
+      OR: [
+        { status: "QUEUED" },
+        { status: "RUNNING", heartbeatAt: { lt: staleBefore() } },
+        { status: "RUNNING", heartbeatAt: null, startedAt: { lt: staleBefore() } },
+      ],
+    },
+    orderBy: { createdAt: "asc" },
+    take: limit,
+  });
+  for (const job of jobs) {
+    await processAnalysisJob(job.id);
+  }
+  return jobs.length;
+}
+
+export function kickPendingJobs(limit = 1): void {
+  void resumePendingJobs(limit).catch((error) => {
+    console.error("Falha ao iniciar o processamento de editais.", error instanceof Error ? error.message : error);
+  });
+}
+
+async function markCancelled(jobId: string, contestId: string) {
+  await prisma.analysisJob.update({
+    where: { id: jobId },
+    data: {
+      status: "CANCELLED",
+      cancelRequested: true,
+      errorCode: "CANCELLED",
+      errorMessage: "Processamento cancelado.",
+      finishedAt: new Date(),
+    },
+  });
+  await prisma.contest.update({
+    where: { id: contestId },
+    data: { processingStatus: "CANCELLED" },
+  });
+}
+
+export async function requestAnalysisCancel(jobId: string, userId: string): Promise<boolean> {
+  const job = await prisma.analysisJob.findFirst({
+    where: { id: jobId, userId, status: { in: ["QUEUED", "RUNNING"] } },
+  });
+  if (!job) return false;
+
+  const heartbeatAge = job.heartbeatAt ? Date.now() - job.heartbeatAt.getTime() : Number.POSITIVE_INFINITY;
+  if (job.status === "QUEUED" || heartbeatAge > 10_000) {
+    await markCancelled(job.id, job.contestId);
+    return true;
+  }
+
+  await prisma.analysisJob.update({
+    where: { id: job.id },
+    data: { cancelRequested: true },
+  });
+  return true;
 }

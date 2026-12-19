@@ -1,11 +1,10 @@
 import { prisma } from "@/lib/db";
 import { hasGeminiKey } from "@/lib/env";
-import { getAiProvider } from "@/lib/ai/gemini";
-import { TRAIL_PROMPT_VERSION, TRAIL_SYSTEM_PROMPT } from "@/lib/ai/prompts/notice";
-import { parseJsonObject, validateTrailGeneration } from "@/lib/ai/validate";
+import { generateStudyTrail } from "@/lib/ai/services/generate-study-trail";
+import { generateStudySchedule } from "@/lib/ai/services/generate-study-schedule";
 import { syllabusCoveragePercent } from "@/lib/domain/progress";
 import { canGenerateTrail } from "@/lib/domain/participation";
-import { distributeSchedule, planViability } from "@/lib/domain/schedule";
+import { planViability } from "@/lib/domain/schedule";
 import type { KnowledgeLevel, PriorityLevel } from "@prisma/client";
 
 const COLORS = ["#4F46E5", "#0EA5E9", "#16A34A", "#F59E0B", "#DC2626", "#7C3AED", "#0F766E"];
@@ -50,7 +49,7 @@ export async function generateTrailForContest(userId: string, contestId: string)
   }
 
   const knowledge = (contest.availability.knowledgeBySubject ?? {}) as Record<string, KnowledgeLevel>;
-  let generationSource = "local-deterministic";
+  const generationSource = "local-deterministic";
   const subjectsMap = new Map<
     string,
     {
@@ -68,49 +67,17 @@ export async function generateTrailForContest(userId: string, contestId: string)
   }
 
   if (hasGeminiKey()) {
-    try {
-      const provider = getAiProvider();
-      const started = Date.now();
-      const response = await provider.generateJson({
-        system: TRAIL_SYSTEM_PROMPT,
-        user: JSON.stringify({
-          position: contest.positions.find((item) => item.id === positionId),
-          syllabus: items,
-          exam: contest.examStages,
-          availability: contest.availability,
-        }),
-      });
-      const trail = validateTrailGeneration(parseJsonObject(response.text));
-      await prisma.aIUsageLog.create({
-        data: {
-          userId,
-          contestId,
-          provider: "gemini",
-          model: response.model,
-          promptVersion: TRAIL_PROMPT_VERSION,
-          operation: "generateStudyTrail",
-          status: "success",
-          durationMs: Date.now() - started,
-          inputTokens: response.inputTokens,
-          outputTokens: response.outputTokens,
-        },
-      });
-      generationSource = "gemini";
-      return persistGeneratedTrail(userId, contestId, positionId, generationSource, trail.subjects, items, contest.availability);
-    } catch (error) {
-      await prisma.aIUsageLog.create({
-        data: {
-          userId,
-          contestId,
-          provider: "gemini",
-          model: process.env.GEMINI_MODEL || "gemini-2.5-flash",
-          promptVersion: TRAIL_PROMPT_VERSION,
-          operation: "generateStudyTrail",
-          status: "error",
-          errorMessage: error instanceof Error ? error.message.slice(0, 500) : "Falha ao gerar trilha",
-        },
-      });
-    }
+    const trail = await generateStudyTrail({
+      userId,
+      contestId,
+      payload: {
+        position: contest.positions.find((item) => item.id === positionId),
+        syllabus: items,
+        exam: contest.examStages,
+        availability: contest.availability,
+      },
+    });
+    return persistGeneratedTrail(userId, contestId, positionId, "gemini", trail.subjects, items, contest.availability);
   }
 
   const localSubjects = [...subjectsMap.values()].map((subject) => ({
@@ -311,7 +278,7 @@ async function persistGeneratedTrail(
   const exam = await prisma.importantDate.findFirst({
     where: { contestId, kind: "OBJECTIVE_EXAM" },
   });
-  const schedule = distributeSchedule(
+  const schedule = generateStudySchedule(
     topics.map((topic) => ({
       id: topic.id,
       subjectId: topic.module.subjectId,
