@@ -1,0 +1,921 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum ThemePreference {
+  LIGHT
+  DARK
+  SYSTEM
+}
+
+enum NoticeProcessingStatus {
+  UPLOADED
+  QUEUED
+  PROCESSING
+  COMPLETED
+  FAILED
+  CANCELLED
+  NOT_A_NOTICE
+}
+
+enum AnalysisJobStage {
+  UPLOADING
+  PREPARING
+  GENERAL_INFO
+  POSITIONS
+  DATES
+  EXAM_STRUCTURE
+  SYLLABUS
+  VALIDATING
+  FINALIZING
+  DONE
+}
+
+enum AnalysisJobStatus {
+  QUEUED
+  RUNNING
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+enum InterestStatus {
+  UNDECIDED
+  INTERESTED
+  DECIDE_LATER
+  NOT_INTERESTED
+}
+
+enum RegistrationStatus {
+  WAITING_OPENING
+  OPEN
+  SUBMITTED
+  CONFIRMED
+  NOT_SUBMITTED
+  CLOSED
+}
+
+enum PaymentStatus {
+  NOT_APPLICABLE
+  PENDING
+  PAID
+  WAIVER_REQUESTED
+  WAIVER_GRANTED
+  WAIVER_DENIED
+}
+
+enum DateKind {
+  NOTICE_PUBLICATION
+  REGISTRATION_START
+  REGISTRATION_END
+  FEE_WAIVER_START
+  FEE_WAIVER_END
+  FEE_WAIVER_RESULT
+  APPEAL_DEADLINE
+  PAYMENT_DEADLINE
+  EXAM_LOCATION
+  OBJECTIVE_EXAM
+  ESSAY_EXAM
+  ANSWER_KEY
+  PRELIMINARY_RESULT
+  FINAL_RESULT
+  PHYSICAL_TEST
+  PSYCHOLOGICAL
+  TITLE_EXAM
+  CUSTOM
+  OTHER
+}
+
+enum DateCertainty {
+  CONFIRMED
+  EXPECTED
+}
+
+enum KnowledgeLevel {
+  NEVER_STUDIED
+  BASIC
+  INTERMEDIATE
+  ADVANCED
+  MASTERY
+}
+
+enum PriorityLevel {
+  VERY_HIGH
+  HIGH
+  MEDIUM
+  LOW
+}
+
+enum TopicStatus {
+  NOT_STARTED
+  IN_PROGRESS
+  COMPLETED
+  IN_REVIEW
+  NEEDS_REINFORCEMENT
+}
+
+enum ActivityType {
+  THEORY
+  QUESTIONS
+  REVIEW
+  ESSAY
+  CUSTOM
+}
+
+enum ActivityStatus {
+  PENDING
+  IN_PROGRESS
+  COMPLETED
+  SKIPPED
+  OVERDUE
+}
+
+enum SessionStatus {
+  RUNNING
+  PAUSED
+  COMPLETED
+  ABANDONED
+}
+
+enum ReviewRating {
+  VERY_EASY
+  EASY
+  REGULAR
+  HARD
+  FORGOT
+}
+
+enum ReviewStatus {
+  PENDING
+  COMPLETED
+  SKIPPED
+  CANCELLED
+}
+
+enum NotificationType {
+  REGISTRATION_OPENING
+  REGISTRATION_CLOSING
+  PAYMENT_DEADLINE
+  EXAM
+  REVIEW
+  STUDY
+  SYSTEM
+}
+
+enum NotificationChannel {
+  IN_APP
+  EMAIL
+  PUSH
+  WHATSAPP
+}
+
+enum VacancyModality {
+  BROAD
+  PCD
+  RACIAL
+  INDIGENOUS
+  OTHER
+}
+
+enum ManualChangeEntity {
+  CONTEST
+  POSITION
+  IMPORTANT_DATE
+  EXAM_STAGE
+  SYLLABUS_ITEM
+  ATTENTION_POINT
+}
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  name         String
+  passwordHash String
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  settings                 UserSettings?
+  contests                 Contest[]
+  noticeDocuments          NoticeDocument[]
+  analyses                 NoticeAnalysis[]
+  analysisJobs             AnalysisJob[]
+  participations           ContestParticipation[]
+  registrations            Registration[]
+  availabilities           StudyAvailability[]
+  trails                   StudyTrail[]
+  sessions                 StudySession[]
+  schedules                StudySchedule[]
+  reviews                  Review[]
+  notifications            Notification[]
+  notificationPreferences  NotificationPreference[]
+  notes                    PersonalNote[]
+  questionPerformances     QuestionPerformance[]
+  aiUsageLogs              AIUsageLog[]
+  manualChanges            ManualChange[]
+  calendarEvents           CalendarEvent[]
+}
+
+model UserSettings {
+  id                      String          @id @default(cuid())
+  userId                  String          @unique
+  timezone                String          @default("America/Sao_Paulo")
+  theme                   ThemePreference @default(SYSTEM)
+  defaultDailyHours       Decimal         @default(3) @db.Decimal(5, 2)
+  preferredSessionMinutes Int             @default(50)
+  reviewOnWeekends        Boolean         @default(true)
+  reviewOffsetsDays       Int[]           @default([1, 7, 30])
+  alertLeadTimes          Json
+  demoBannerDismissed     Boolean         @default(false)
+  createdAt               DateTime        @default(now())
+  updatedAt               DateTime        @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model Contest {
+  id                     String                 @id @default(cuid())
+  userId                 String
+  name                   String
+  agency                 String?
+  acronym                String?
+  noticeNumber           String?
+  year                   Int?
+  examBoard              String?
+  contestType            String?
+  geographicScope        String?
+  states                 String[]
+  municipalities         String[]
+  officialSite           String?
+  registrationLink       String?
+  publicationDate        DateTime?              @db.Date
+  validityPeriod         String?
+  extensionPossibility   String?
+  hiringRegime           String?
+  executiveSummary       String?
+  totalImmediateVacancies Int?
+  salaryMin              Decimal?               @db.Decimal(12, 2)
+  salaryMax              Decimal?               @db.Decimal(12, 2)
+  educationSummary       String?
+  processingStatus       NoticeProcessingStatus @default(UPLOADED)
+  interestStatus         InterestStatus         @default(UNDECIDED)
+  archivedAt             DateTime?
+  isDemo                 Boolean                @default(false)
+  analysisSource         String                 @default("pending")
+  createdAt              DateTime               @default(now())
+  updatedAt              DateTime               @updatedAt
+
+  user            User                    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  documents       NoticeDocument[]
+  analyses        NoticeAnalysis[]
+  jobs            AnalysisJob[]
+  positions       Position[]
+  dates           ImportantDate[]
+  examStages      ExamStage[]
+  syllabusItems   SyllabusItem[]
+  attentionPoints AttentionPoint[]
+  participation   ContestParticipation?
+  registration    Registration?
+  availability    StudyAvailability?
+  trails          StudyTrail[]
+  schedules       StudySchedule[]
+  notifications   Notification[]
+  calendarEvents  CalendarEvent[]
+  notes           PersonalNote[]
+
+  @@index([userId, interestStatus])
+  @@index([userId, archivedAt])
+  @@index([userId, processingStatus])
+}
+
+model NoticeDocument {
+  id           String   @id @default(cuid())
+  userId       String
+  contestId    String
+  originalName String
+  mimeType     String
+  byteSize     Int
+  pageCount    Int?
+  sha256       String
+  storageKey   String
+  storageDriver String  @default("local")
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  user     User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  contest  Contest         @relation(fields: [contestId], references: [id], onDelete: Cascade)
+  analyses NoticeAnalysis[]
+
+  @@unique([userId, sha256])
+  @@index([contestId])
+}
+
+model NoticeAnalysis {
+  id              String   @id @default(cuid())
+  userId          String
+  contestId       String
+  documentId      String?
+  version         Int      @default(1)
+  source          String
+  promptVersion   String
+  model           String?
+  rawJson         Json
+  validatedJson   Json
+  inconsistencies Json?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  user     User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  contest  Contest         @relation(fields: [contestId], references: [id], onDelete: Cascade)
+  document NoticeDocument? @relation(fields: [documentId], references: [id], onDelete: SetNull)
+
+  @@index([contestId, version])
+  @@index([userId])
+}
+
+model AnalysisJob {
+  id             String            @id @default(cuid())
+  userId         String
+  contestId      String
+  documentId     String?
+  status         AnalysisJobStatus @default(QUEUED)
+  stage          AnalysisJobStage  @default(UPLOADING)
+  stageMessage   String?
+  errorCode      String?
+  errorMessage   String?
+  retryCount     Int               @default(0)
+  cancelRequested Boolean          @default(false)
+  startedAt      DateTime?
+  finishedAt     DateTime?
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  contest Contest @relation(fields: [contestId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status])
+  @@index([contestId])
+}
+
+model Position {
+  id                       String   @id @default(cuid())
+  contestId                String
+  name                     String
+  code                     String?
+  area                     String?
+  specialty                String?
+  education                String?
+  requiredTraining         String?
+  additionalRequirements   String?
+  requiredExperience       String?
+  professionalCouncil      String?
+  workHours                String?
+  initialPay               Decimal? @db.Decimal(12, 2)
+  maximumPay               Decimal? @db.Decimal(12, 2)
+  totalCompensation        Decimal? @db.Decimal(12, 2)
+  bonuses                  String?
+  benefits                 String?
+  immediateVacancies       Int?
+  reserveList              Int?
+  broadCompetitionVacancies Int?
+  assignmentLocation       String?
+  duties                   String?
+  registrationFee          Decimal? @db.Decimal(10, 2)
+  sourcePage               Int?
+  sourceItem               String?
+  originalExtracted        Json?
+  createdAt                DateTime @default(now())
+  updatedAt                DateTime @updatedAt
+
+  contest     Contest            @relation(fields: [contestId], references: [id], onDelete: Cascade)
+  locations   PositionLocation[]
+  vacancies   Vacancy[]
+  syllabus    SyllabusItem[]
+  examStages  ExamStage[]
+  participations ContestParticipation[]
+  trails      StudyTrail[]
+
+  @@index([contestId])
+}
+
+model PositionLocation {
+  id         String  @id @default(cuid())
+  positionId String
+  city       String?
+  state      String?
+  notes      String?
+
+  position Position @relation(fields: [positionId], references: [id], onDelete: Cascade)
+
+  @@index([positionId])
+}
+
+model Vacancy {
+  id         String          @id @default(cuid())
+  positionId String
+  modality   VacancyModality
+  quantity   Int?
+  includedInTotal Boolean    @default(true)
+  notes      String?
+
+  position Position @relation(fields: [positionId], references: [id], onDelete: Cascade)
+
+  @@index([positionId])
+}
+
+model ImportantDate {
+  id                 String        @id @default(cuid())
+  contestId          String
+  positionId         String?
+  kind               DateKind
+  title              String
+  date               DateTime?     @db.Date
+  localTime          String?
+  timezone           String?
+  timezoneAssumed    Boolean       @default(false)
+  timeInformed       Boolean       @default(false)
+  certainty          DateCertainty @default(CONFIRMED)
+  location           String?
+  stageName          String?
+  sourcePage         Int?
+  sourceItem         String?
+  originalExtracted  Json?
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
+
+  contest Contest @relation(fields: [contestId], references: [id], onDelete: Cascade)
+
+  @@index([contestId, kind])
+  @@index([contestId, date])
+}
+
+model ExamStage {
+  id                   String   @id @default(cuid())
+  contestId            String
+  positionId           String?
+  name                 String
+  examType             String?
+  questionCount        Int?
+  maximumScore         Decimal? @db.Decimal(8, 2)
+  minimumScore         Decimal? @db.Decimal(8, 2)
+  approvalCriteria     String?
+  eliminationCriteria  String?
+  wrongAnswerPenalty   String?
+  tieBreakCriteria     String?
+  durationMinutes      Int?
+  shift                String?
+  essayContent         String?
+  gradingCriteria      String?
+  sourcePage           Int?
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  contest  Contest       @relation(fields: [contestId], references: [id], onDelete: Cascade)
+  position Position?     @relation(fields: [positionId], references: [id], onDelete: SetNull)
+  subjects ExamSubject[]
+
+  @@index([contestId])
+}
+
+model ExamSubject {
+  id               String   @id @default(cuid())
+  stageId          String
+  name             String
+  questionCount    Int?
+  weight           Decimal? @db.Decimal(6, 2)
+  minimumScore     Decimal? @db.Decimal(8, 2)
+  sourcePage       Int?
+
+  stage ExamStage @relation(fields: [stageId], references: [id], onDelete: Cascade)
+
+  @@index([stageId])
+}
+
+model SyllabusItem {
+  id                String   @id @default(cuid())
+  contestId         String
+  positionId        String?
+  knowledgeGroup    String?
+  subject           String
+  topic             String
+  subtopic          String?
+  legislation       String?
+  bibliography      String?
+  originalWording   String
+  hierarchyPath     String
+  sourcePage        Int?
+  sourceItem        String?
+  originalExtracted Json?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  contest  Contest      @relation(fields: [contestId], references: [id], onDelete: Cascade)
+  position Position?    @relation(fields: [positionId], references: [id], onDelete: SetNull)
+  topics   StudyTopic[]
+
+  @@index([contestId, positionId])
+  @@index([contestId, subject])
+}
+
+model AttentionPoint {
+  id          String   @id @default(cuid())
+  contestId   String
+  category    String
+  title       String
+  description String
+  severity    String
+  sourcePage  Int?
+  sourceItem  String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  contest Contest @relation(fields: [contestId], references: [id], onDelete: Cascade)
+
+  @@index([contestId])
+}
+
+model ContestParticipation {
+  id                    String         @id @default(cuid())
+  userId                String
+  contestId             String         @unique
+  positionId            String?
+  interestStatus        InterestStatus
+  selectedArea          String?
+  selectedSpecialty     String?
+  selectedLocation      String?
+  requirementsConfirmed Boolean        @default(false)
+  trailConfirmed        Boolean        @default(false)
+  decidedAt             DateTime       @default(now())
+  createdAt             DateTime       @default(now())
+  updatedAt             DateTime       @updatedAt
+
+  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  contest  Contest   @relation(fields: [contestId], references: [id], onDelete: Cascade)
+  position Position? @relation(fields: [positionId], references: [id], onDelete: SetNull)
+
+  @@index([userId, interestStatus])
+}
+
+model Registration {
+  id                 String             @id @default(cuid())
+  userId             String
+  contestId          String             @unique
+  status             RegistrationStatus @default(WAITING_OPENING)
+  paymentStatus      PaymentStatus      @default(NOT_APPLICABLE)
+  registrationNumber String?
+  registrationDate   DateTime?          @db.Date
+  amountPaid         Decimal?           @db.Decimal(10, 2)
+  paymentDate        DateTime?          @db.Date
+  candidateAreaUrl   String?
+  examLocation       String?
+  address            String?
+  room               String?
+  notes              String?
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  contest Contest @relation(fields: [contestId], references: [id], onDelete: Cascade)
+}
+
+model StudyAvailability {
+  id                      String   @id @default(cuid())
+  userId                  String
+  contestId               String   @unique
+  hoursPerDay             Decimal  @db.Decimal(5, 2)
+  weekdays                Int[]
+  dayStartTime            String?
+  dayEndTime              String?
+  preferredSessionMinutes Int
+  studyOnWeekends         Boolean
+  knowledgeBySubject      Json
+  reserveReviewMinutes    Int      @default(30)
+  reserveQuestionMinutes  Int      @default(40)
+  targetFinishDate        DateTime? @db.Date
+  createdAt               DateTime @default(now())
+  updatedAt               DateTime @updatedAt
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  contest Contest @relation(fields: [contestId], references: [id], onDelete: Cascade)
+}
+
+model StudyTrail {
+  id                 String   @id @default(cuid())
+  userId             String
+  contestId          String
+  positionId         String
+  generationSource   String
+  coveragePercent    Decimal  @db.Decimal(5, 2)
+  estimatedHours     Decimal? @db.Decimal(8, 2)
+  viabilityPercent   Decimal? @db.Decimal(5, 2)
+  infeasibleContent  Json?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  user      User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  contest   Contest        @relation(fields: [contestId], references: [id], onDelete: Cascade)
+  position  Position       @relation(fields: [positionId], references: [id], onDelete: Cascade)
+  subjects  StudySubject[]
+  schedules StudySchedule[]
+
+  @@unique([contestId, positionId])
+  @@index([userId])
+}
+
+model StudySubject {
+  id               String         @id @default(cuid())
+  trailId          String
+  name             String
+  description      String?
+  knowledgeGroup   String?
+  examWeight       Decimal?       @db.Decimal(6, 2)
+  priority         PriorityLevel  @default(MEDIUM)
+  knowledgeLevel   KnowledgeLevel @default(BASIC)
+  estimatedMinutes Int            @default(0)
+  spentMinutes     Int            @default(0)
+  color            String
+  sortOrder        Int            @default(0)
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+
+  trail   StudyTrail    @relation(fields: [trailId], references: [id], onDelete: Cascade)
+  modules StudyModule[]
+
+  @@index([trailId])
+}
+
+model StudyModule {
+  id          String  @id @default(cuid())
+  subjectId   String
+  title       String
+  description String?
+  sortOrder   Int     @default(0)
+
+  subject StudySubject @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  topics  StudyTopic[]
+
+  @@index([subjectId])
+}
+
+model StudyTopic {
+  id                 String         @id @default(cuid())
+  moduleId           String
+  syllabusItemId     String?
+  title              String
+  description        String?
+  originalNoticeText String?
+  noticeReference    String?
+  learningObjective  String?
+  whatToStudy        String?
+  fundamentalConcepts String?
+  prerequisites      String?
+  estimatedMinutes   Int            @default(45)
+  difficulty         String?
+  priority           PriorityLevel  @default(MEDIUM)
+  suggestedOrder     Int            @default(0)
+  status             TopicStatus    @default(NOT_STARTED)
+  isPedagogicalSuggestion Boolean   @default(false)
+  theoryDone         Boolean        @default(false)
+  questionsDone      Boolean        @default(false)
+  review24hDone      Boolean        @default(false)
+  review7dDone       Boolean        @default(false)
+  review30dDone      Boolean        @default(false)
+  masteryPercent     Int            @default(0)
+  notes              String?
+  completedAt        DateTime?
+  nextReviewAt       DateTime?
+  createdAt          DateTime       @default(now())
+  updatedAt          DateTime       @updatedAt
+
+  module       StudyModule     @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+  syllabusItem SyllabusItem?   @relation(fields: [syllabusItemId], references: [id], onDelete: SetNull)
+  activities   StudyActivity[]
+  sessions     StudySession[]
+  reviews      Review[]
+  notesList    PersonalNote[]
+  performances QuestionPerformance[]
+
+  @@index([moduleId, status])
+  @@index([syllabusItemId])
+}
+
+model StudyActivity {
+  id               String         @id @default(cuid())
+  topicId          String?
+  scheduleId       String?
+  title            String
+  type             ActivityType
+  estimatedMinutes Int
+  status           ActivityStatus @default(PENDING)
+  scheduledDate    DateTime?      @db.Date
+  sortOrder        Int            @default(0)
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+
+  topic    StudyTopic?    @relation(fields: [topicId], references: [id], onDelete: SetNull)
+  schedule StudySchedule? @relation(fields: [scheduleId], references: [id], onDelete: SetNull)
+  sessions StudySession[]
+
+  @@index([scheduleId, scheduledDate])
+  @@index([topicId])
+}
+
+model StudySession {
+  id              String        @id @default(cuid())
+  userId          String
+  topicId         String?
+  activityId      String?
+  status          SessionStatus @default(RUNNING)
+  startedAt       DateTime
+  pausedAt        DateTime?
+  endedAt         DateTime?
+  accumulatedSeconds Int        @default(0)
+  lastHeartbeatAt DateTime?
+  questionsSolved Int?
+  questionsCorrect Int?
+  questionsWrong  Int?
+  perceivedDifficulty String?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  user     User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  topic    StudyTopic?    @relation(fields: [topicId], references: [id], onDelete: SetNull)
+  activity StudyActivity? @relation(fields: [activityId], references: [id], onDelete: SetNull)
+
+  @@index([userId, status])
+  @@index([topicId])
+}
+
+model StudySchedule {
+  id          String   @id @default(cuid())
+  userId      String
+  contestId   String
+  trailId     String
+  generatedAt DateTime @default(now())
+  cycleWeeks  Int?
+  notes       String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  user       User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  contest    Contest         @relation(fields: [contestId], references: [id], onDelete: Cascade)
+  trail      StudyTrail      @relation(fields: [trailId], references: [id], onDelete: Cascade)
+  activities StudyActivity[]
+
+  @@index([userId])
+  @@index([trailId])
+}
+
+model Review {
+  id          String        @id @default(cuid())
+  userId      String
+  topicId     String
+  dueAt       DateTime
+  offsetDays  Int
+  status      ReviewStatus  @default(PENDING)
+  rating      ReviewRating?
+  completedAt DateTime?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  user  User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  topic StudyTopic @relation(fields: [topicId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status, dueAt])
+  @@index([topicId])
+}
+
+model Notification {
+  id           String           @id @default(cuid())
+  userId       String
+  contestId    String?
+  type         NotificationType
+  title        String
+  body         String
+  eventKey     String
+  href         String?
+  actionLabel  String?
+  dueAt        DateTime?
+  readAt       DateTime?
+  dismissedUntil DateTime?
+  critical     Boolean          @default(false)
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+
+  user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  contest Contest? @relation(fields: [contestId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, eventKey])
+  @@index([userId, readAt])
+}
+
+model NotificationPreference {
+  id        String              @id @default(cuid())
+  userId    String
+  channel   NotificationChannel
+  enabled   Boolean             @default(false)
+  config    Json?
+  createdAt DateTime            @default(now())
+  updatedAt DateTime            @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, channel])
+}
+
+model PersonalNote {
+  id        String   @id @default(cuid())
+  userId    String
+  contestId String?
+  topicId   String?
+  title     String?
+  body      String
+  links     String[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user    User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  contest Contest?    @relation(fields: [contestId], references: [id], onDelete: Cascade)
+  topic   StudyTopic? @relation(fields: [topicId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([topicId])
+}
+
+model QuestionPerformance {
+  id          String   @id @default(cuid())
+  userId      String
+  topicId     String?
+  subjectName String?
+  solved      Int
+  correct     Int
+  wrong       Int
+  accuracy    Decimal  @db.Decimal(5, 2)
+  studiedAt   DateTime @default(now())
+  createdAt   DateTime @default(now())
+
+  user  User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  topic StudyTopic? @relation(fields: [topicId], references: [id], onDelete: SetNull)
+
+  @@index([userId, studiedAt])
+}
+
+model AIUsageLog {
+  id            String   @id @default(cuid())
+  userId        String?
+  contestId     String?
+  provider      String
+  model         String
+  promptVersion String
+  operation     String
+  status        String
+  durationMs    Int?
+  inputTokens   Int?
+  outputTokens  Int?
+  errorMessage  String?
+  resultJson    Json?
+  createdAt     DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+  @@index([contestId])
+}
+
+model ManualChange {
+  id            String             @id @default(cuid())
+  userId        String
+  contestId     String
+  entity        ManualChangeEntity
+  entityId      String
+  field         String
+  originalValue Json?
+  newValue      Json?
+  createdAt     DateTime           @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([contestId, entity, entityId])
+}
+
+model CalendarEvent {
+  id        String   @id @default(cuid())
+  userId    String
+  contestId String?
+  title     String
+  kind      DateKind
+  date      DateTime @db.Date
+  localTime String?
+  notes     String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  contest Contest? @relation(fields: [contestId], references: [id], onDelete: Cascade)
+
+  @@index([userId, date])
+}
